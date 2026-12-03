@@ -25,6 +25,7 @@ https://www.ibm.com/support/knowledgecenter/ssw_ibm_i_73/cli/rzadphdapi.htm?lang
 #include <errno.h>
 #include <limits.h>
 #include <QTQICONV.h>
+#include <except.h>
 
 #include "ostypes.h"
 #include "varchar.h"
@@ -996,6 +997,72 @@ PNOX_SQL nox_sqlOpenVC(PNOX_SQLCONNECT pCon, PLVARCHAR sqlstmt , PNOXNODE pSqlPa
 
 }
 /* ------------------------------------------------------------- */
+/* An exception inside the SQL CLI - e.g. MCH5003 "Scalar operand */
+/* contains a value that is not valid" in SQLGetCol - must come   */
+/* back as an SQL error. Left alone it is a function check that   */
+/* cancels the caller's program; a server job that catches it and */
+/* goes on (IceBreak) then failed every later request on the      */
+/* same connection with MCH3402.                                  */
+/* ------------------------------------------------------------- */
+typedef struct _CLIEXCEPTION {
+   int   caught;
+   UCHAR msgId [8];
+} CLIEXCEPTION, * PCLIEXCEPTION;
+
+static void cliExceptionHandler (_INTRPT_Hndlr_Parms_T * pExcp)
+{
+   PCLIEXCEPTION pExc = (PCLIEXCEPTION) pExcp->Com_Area;
+   pExc->caught = 1;
+   memcpy (pExc->msgId , pExcp->Msg_Id , 7);
+   pExc->msgId[7] = '\0';
+}
+/* ------------------------------------------------------------- */
+/* The statement failed in the CLI: rc = SQL_ERROR, the message   */
+/* and the job log behind it as for any SQL error                 */
+/* ------------------------------------------------------------- */
+static void cliExceptionError (PNOX_SQL pSQL, PUCHAR cliFunction, PUCHAR msgId)
+{
+   pSQL->rc = SQL_ERROR;
+   pSQL->pCon->sqlCode = -1;
+   sprintf (jxMessage , "%s in the SQL CLI (%s) - the statement was ended" , msgId , cliFunction);
+   nox_sqlDiagCollect (pSQL->pCon, pSQL->sqlstmt);
+   jxError = true;
+}
+/* ------------------------------------------------------------- */
+static BOOL cliGetCol (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR buf, SQLINTEGER bufLen, SQLINTEGER * pOutLen)
+{
+   volatile CLIEXCEPTION exc;
+   exc.caught = 0;
+   #pragma exception_handler (cliExceptionHandler, exc, 0, _C2_MH_ESCAPE, _CTLA_HANDLE)
+   SQLGetCol (pSQL->pstmt->hstmt, col, type, buf, bufLen, pOutLen);
+   #pragma disable_handler
+   if (exc.caught) {
+      cliExceptionError (pSQL, "SQLGetCol", (PUCHAR) exc.msgId);
+      return FALSE;
+   }
+   return TRUE;
+}
+/* ------------------------------------------------------------- */
+/* SQLFetch, or SQLFetchScroll relative to fromRow when scroll    */
+static SQLRETURN cliFetch (PNOX_SQL pSQL, BOOL scroll, LONG fromRow)
+{
+   volatile CLIEXCEPTION exc;
+   SQLRETURN rc = SQL_ERROR;
+   exc.caught = 0;
+   #pragma exception_handler (cliExceptionHandler, exc, 0, _C2_MH_ESCAPE, _CTLA_HANDLE)
+   if (scroll) {
+      rc = SQLFetchScroll (pSQL->pstmt->hstmt, SQL_FETCH_RELATIVE , fromRow);
+   } else {
+      rc = SQLFetch (pSQL->pstmt->hstmt);
+   }
+   #pragma disable_handler
+   if (exc.caught) {
+      cliExceptionError (pSQL, scroll ? "SQLFetchScroll" : "SQLFetch", (PUCHAR) exc.msgId);
+      return SQL_ERROR;
+   }
+   return rc;
+}
+/* ------------------------------------------------------------- */
 PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
 {
    int i;
@@ -1032,14 +1099,22 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
             }
             // Note: SQLCLI only supports LONG_MAX size of data to be transfered
             // SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , memSize(buf), &buflen);
-            SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , LONG_MAX, &buflen);
+            if (! cliGetCol (pSQL, i+1, pCol->coltype, buf , LONG_MAX, &buflen)) {
+               nox_NodeDelete (pRow);
+               memFree(&buf);
+               return NULL; // the error is set: pSQL->rc is SQL_ERROR
+            }
 
             // Note: collen will contain xFFFFFFFF for  type 14 = CLOB
             memset ( buf + buflen, 0 , 2); // Zero term - also UNICODE
             break;
          default:
             // Note: SQLCLI only supports LONG_MAX size of data to be transfered
-            SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , memSize(buf), &buflen);
+            if (! cliGetCol (pSQL, i+1, SQL_CHAR, buf , memSize(buf), &buflen)) {
+               nox_NodeDelete (pRow);
+               memFree(&buf);
+               return NULL; // the error is set: pSQL->rc is SQL_ERROR
+            }
             //SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , LONG_MAX, &buflen);
          }
 
@@ -1165,8 +1240,11 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
    } else {
       if (pSQL->rc != SQL_NO_DATA_FOUND ) {
          // sqlError, not getSqlCode first: SQLError would use up the diagnostic record.
-         // Not check_error: that would free pSQL, which the caller still uses and closes
-         sqlError (pSQL->pCon, pSQL);
+         // Not check_error: that would free pSQL, which the caller still uses and closes.
+         // Not when cliFetch already set the error (an exception in the CLI - no diagnostic record)
+         if (pSQL->pCon->hasError != ON) {
+            sqlError (pSQL->pCon, pSQL);
+         }
       } else {
          pSQL->pCon->sqlCode = getSqlCode(pSQL->pstmt->hstmt);
       }
@@ -1180,7 +1258,7 @@ PNOXNODE nox_sqlFetchRelative (PNOX_SQL pSQL, LONG fromRow)
    int rc;
    if (pSQL == NULL) return (NULL);
 
-   pSQL->rc = SQLFetchScroll (pSQL->pstmt->hstmt, SQL_FETCH_RELATIVE , (fromRow < 1) ? 1: fromRow);
+   pSQL->rc = cliFetch (pSQL, TRUE, (fromRow < 1) ? 1: fromRow);
    return nox_sqlFormatRow(pSQL);
 }
 /* ------------------------------------------------------------- */
@@ -1197,7 +1275,7 @@ PNOXNODE nox_sqlFetchNext (PNOX_SQL pSQL)
    }
 
    // List next row from the result set
-   pSQL->rc = SQLFetch (pSQL->pstmt->hstmt);
+   pSQL->rc = cliFetch (pSQL, FALSE, 0);
    return nox_sqlFormatRow(pSQL);
 }
 /* ------------------------------------------------------------- */
