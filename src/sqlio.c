@@ -1029,17 +1029,77 @@ static void cliExceptionError (PNOX_SQL pSQL, PUCHAR cliFunction, PUCHAR msgId)
    jxError = true;
 }
 /* ------------------------------------------------------------- */
-static BOOL cliGetCol (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR buf, SQLINTEGER bufLen, SQLINTEGER * pOutLen)
+static BOOL cliGetCol (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR buf, SQLINTEGER bufLen, SQLINTEGER * pOutLen, SQLRETURN * pRc)
 {
    volatile CLIEXCEPTION exc;
+   SQLRETURN rc = SQL_ERROR;
    exc.caught = 0;
    #pragma exception_handler (cliExceptionHandler, exc, 0, _C2_MH_ESCAPE, _CTLA_HANDLE)
-   SQLGetCol (pSQL->pstmt->hstmt, col, type, buf, bufLen, pOutLen);
+   rc = SQLGetCol (pSQL->pstmt->hstmt, col, type, buf, bufLen, pOutLen);
    #pragma disable_handler
+   if (pRc) *pRc = rc;
    if (exc.caught) {
       cliExceptionError (pSQL, "SQLGetCol", (PUCHAR) exc.msgId);
       return FALSE;
    }
+   return TRUE;
+}
+/* ------------------------------------------------------------- */
+/* The value of a column into *pBuf - grown when the value is     */
+/* longer. SQLGetCol gets the real size of the buffer: it was     */
+/* LONG_MAX for LOB and graphic columns, so a CLOB over 1 MB was  */
+/* written past the buffer, the heap was broken and every later   */
+/* request in the job failed with MCH3402.                        */
+/* A longer value: the first call gives its total length; the     */
+/* second call reads the rest into a buffer of its own and gives  */
+/* the length of that rest - so the part the first call got is    */
+/* total - rest, whatever the CLI kept for a terminator.          */
+/* *pOutLen: the length, or SQL_NULL_DATA. The buffer always has  */
+/* two bytes after the value for a (UNICODE) zero termination.    */
+/* ------------------------------------------------------------- */
+static BOOL getColData (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR * pBuf, SQLINTEGER * pOutLen)
+{
+   PUCHAR     buf  = *pBuf;
+   PUCHAR     rest, all;
+   SQLINTEGER size = memSize(buf) - 2;   // keep 2 bytes for the zero termination
+   SQLINTEGER total = 0, restLen = 0, first;
+   SQLRETURN  rc;
+
+   if (! cliGetCol (pSQL, col, type, buf, size, &total, &rc)) return FALSE;
+
+   // NULL, or it fits with room for any terminator the CLI wrote
+   if (total == SQL_NULL_DATA || (total >= 0 && total + 2 <= size)) {
+      *pOutLen = total;
+      return TRUE;
+   }
+
+   // Longer than the buffer (or right at its end): read on
+   if (total < 0) total = size;   // SQL_NO_TOTAL: not given for local data - be safe
+   rest = memAlloc (total + 4);
+   if (! cliGetCol (pSQL, col, type, rest, total + 2, &restLen, &rc)) {
+      memFree (&rest);
+      return FALSE;
+   }
+   if (rc == SQL_NO_DATA_FOUND || restLen <= 0) {
+      // nothing more: the first call had it all
+      memFree (&rest);
+      *pOutLen = total;
+      return TRUE;
+   }
+   first = total - restLen;
+   if (first < 0 || first > size) {
+      // not as the CLI documents it - do not guess, fail the statement
+      memFree (&rest);
+      cliExceptionError (pSQL, "SQLGetCol", "length");
+      return FALSE;
+   }
+   all = memAlloc (total + 4);
+   memcpy (all , buf , first);
+   memcpy (all + first , rest , restLen);
+   memFree (&rest);
+   memFree (pBuf);
+   *pBuf    = all;
+   *pOutLen = total;
    return TRUE;
 }
 /* ------------------------------------------------------------- */
@@ -1097,25 +1157,20 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
             if ( 0 == (pCol->collen & 0xF0000000 )) {
                   memset( buf, '\0' , pCol->collen);
             }
-            // Note: SQLCLI only supports LONG_MAX size of data to be transfered
-            // SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , memSize(buf), &buflen);
-            if (! cliGetCol (pSQL, i+1, pCol->coltype, buf , LONG_MAX, &buflen)) {
+            // The real buffer size, never LONG_MAX - a longer value grows the buffer
+            if (! getColData (pSQL, i+1, pCol->coltype, &buf, &buflen)) {
                nox_NodeDelete (pRow);
                memFree(&buf);
                return NULL; // the error is set: pSQL->rc is SQL_ERROR
             }
-
-            // Note: collen will contain xFFFFFFFF for  type 14 = CLOB
-            memset ( buf + buflen, 0 , 2); // Zero term - also UNICODE
+            // (the zero termination is set below - not for SQL_NULL_DATA: that was buf - 1)
             break;
          default:
-            // Note: SQLCLI only supports LONG_MAX size of data to be transfered
-            if (! cliGetCol (pSQL, i+1, SQL_CHAR, buf , memSize(buf), &buflen)) {
+            if (! getColData (pSQL, i+1, SQL_CHAR, &buf, &buflen)) {
                nox_NodeDelete (pRow);
                memFree(&buf);
                return NULL; // the error is set: pSQL->rc is SQL_ERROR
             }
-            //SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , LONG_MAX, &buflen);
          }
 
 
