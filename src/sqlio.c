@@ -719,6 +719,7 @@ PNOX_SQL nox_sqlOpen(PNOX_SQLCONNECT pCon, PUCHAR sqlstmt , PNOXNODE pSqlParmsP,
 
    pSQL = nox_sqlNewStatement (pCon, NULL, false, scroll);
    if  ( pSQL == NULL) return NULL;
+   pSQL->format = format;
 
    if ( pCon->options.hexSort == ON ) {
       LONG attrParm = SQL_FALSE ;
@@ -1271,7 +1272,10 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
 
                   // trigger new parsing of JSON-objects in columns:
                   // Predicts json data i columns
-                  if (pSQL->pCon->options.autoParseContent == ON) {
+                  // - not with NOX_DISABLE_AUTO_PARSER: for this statement only, as the
+                  //   connection's option autoParseContent off is for all of them
+                  if (pSQL->pCon->options.autoParseContent == ON
+                  && (pSQL->format & NOX_DISABLE_AUTO_PARSER) == 0) {
                      if (*p == BRABEG || *p == CURBEG) {
                      PNOXNODE pNode = nox_ParseString(p);
                      if (pNode) {

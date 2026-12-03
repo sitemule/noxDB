@@ -170,12 +170,14 @@ Dcl-C NOX_APPROXIMATE_TOTALROWS const(16);
 ///
 Dcl-C NOX_SYSTEM_NAMES  const(32);
 
-/// TODO - not migrated !!
-// When resultset, row or values contains CLOB's or XML columns,
-// noxDb will automatically parse and load these columvalues into the graph.
-// In som cases you will need to handle this process manually
-// and disable the auto prarser.
-// Autoparsing is default behaviour
+///
+// Result set format option: no automatic parsing of column values.
+// By default a text column whose value starts with { or [ is parsed and
+// loaded into the graph as JSON. With this option the values of this
+// statement stay strings - e.g. source code or free text that may begin
+// with a brace. For nox_sqlResultSet, nox_sqlResultRow, nox_sqlValues and
+// nox_sqlOpen; the connection's option autoParseContent (nox_sqlSetOptions)
+// switches it for every statement instead.
 ///
 Dcl-C NOX_DISABLE_AUTO_PARSER const(64);
 

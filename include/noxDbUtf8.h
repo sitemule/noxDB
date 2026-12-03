@@ -798,6 +798,7 @@ typedef _Packed struct  {
    PNOXCOL        cols;
    PNOX_SQLCONNECT pCon;
    LONG           maxColSize;
+   LONG           format;        // the format options it was opened with (NOX_RESULTSET)
 
 } NOX_SQL, * PNOX_SQL;
 
@@ -810,6 +811,7 @@ typedef enum _NOX_RESULTSET {
    NOX_SYSTEM_CASE  = 8,
    NOX_APROXIMATE_TOTALROWS = 16,
    NOX_SYSTEM_NAMES       = 32,
+   NOX_DISABLE_AUTO_PARSER  = 64,     // text that starts with { or [ stays a string
    NOX_GRACEFUL_ERROR       = 128,
    NOX_COLUMN_TEXT         = 256
 } NOX_RESULTSET, *PNOX_RESULTSET;
