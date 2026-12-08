@@ -2462,12 +2462,32 @@ static void buildInsert  (SQLHSTMT hstmt, SQLHSTMT hMetaStmt,
    memFree ((PVOID *) &markers);
 }
 /* ------------------------------------------------------------- */
-void createTracetable(PNOX_SQLCONNECT pCon)
+/* ------------------------------------------------------------- */
+/* A string in the job's CCSID - from CL or the C runtime - to   */
+/* UTF-8 in its own buffer of size bytes, cut at a whole          */
+/* character. The connection is UTF-8 (SQL_ATTR_UTF8): what is    */
+/* bound as SQL_C_CHAR or put into a statement must be UTF-8.     */
+/* ------------------------------------------------------------- */
+static void jobToUtf8InPlace (PUCHAR buf, LONG size)
+{
+   UCHAR temp [1024];
+   LONG  len;
+   XlateString (xlate_job_to_1208, temp, buf);
+   len = strlen (temp);
+   if (len > size - 1) {
+      len = size - 1;
+      while (len > 0 && (temp[len] & 0xC0) == 0x80) len--;   // not inside a character
+   }
+   memcpy (buf, temp, len);
+   buf[len] = '\0';
+}
+/* ------------------------------------------------------------- */
+static void createTracetable(PNOX_SQLCONNECT pCon, PUCHAR lib)
 {
    PNOX_TRACE pTrc = &pCon->sqlTrace;
    UCHAR  t [512];
    strjoin (t ,
-      "CREATE TABLE " , pTrc->lib, ".sqlTrace ("
+      "CREATE TABLE " , lib, ".sqlTrace ("
       "   STSTART TIMESTAMP NOT NULL WITH DEFAULT,        "
       "   STEND TIMESTAMP NOT NULL WITH DEFAULT,          "
       "   STSQLSTATE CHAR(5) NOT NULL WITH DEFAULT,         "
@@ -2502,13 +2522,23 @@ void nox_traceOpen (PNOX_SQLCONNECT pCon)
 {
    PNOX_TRACE pTrc = &pCon->sqlTrace;
    int rc;
-   PUCHAR insertStmt = "insert into sqltrace (STSTART,STEND,STSQLSTATE,STTEXT,STJOB,STTRID,STSQLSTMT) "
-                  "values (?,?,?,?,?,?,?)";
+   UCHAR  lib [64];
+   UCHAR  insertStmt [256];
 
    ownLibrary (pTrc->lib);
-   TRACE ( pTrc->lib , &pTrc->doTrace , pTrc->job);
+   TRACE ( pTrc->lib , &pTrc->doTrace , pTrc->job);   // both come back in the job's CCSID
    if (pTrc->doTrace == OFF) return;
-   createTracetable(pCon);
+
+   // The trace table is in the service program's own library: qualified, so it is found
+   // whatever the library list (system naming) or the current schema (SQL naming) is.
+   // TRACE leaves lib trimmed; the statements and the bound job are UTF-8
+   strcpy (lib , pTrc->lib);
+   jobToUtf8InPlace (lib , sizeof(lib));
+   jobToUtf8InPlace (pTrc->job , sizeof(pTrc->job));
+   strjoin (insertStmt , "insert into " , lib ,
+      ".sqltrace (STSTART,STEND,STSQLSTATE,STTEXT,STJOB,STTRID,STSQLSTMT) values (?,?,?,?,?,?,?)");
+
+   createTracetable(pCon, lib);
    rc = SQLAllocStmt(pCon->hdbc, &pTrc->handle);
    rc = SQLPrepare(pTrc->handle , insertStmt, SQL_NTS);
 
@@ -2533,6 +2563,9 @@ void nox_traceInsert (PNOX_SQL pSQL, PUCHAR stmt , PUCHAR sqlState)
    PNOX_TRACE pTrc = &pSQL->pCon->sqlTrace; // !!! TODO not from global !!!
    if (pTrc->doTrace == OFF) return;
    int rc;
+   // ts_nowstr makes them in the job's CCSID - the connection is UTF-8
+   jobToUtf8InPlace (pTrc->tsStart , sizeof(pTrc->tsStart));
+   jobToUtf8InPlace (pTrc->tsEnd   , sizeof(pTrc->tsEnd));
    rc = SQLBindParameter(pTrc->handle,3,SQL_PARAM_INPUT,SQL_C_CHAR,SQL_CHAR    ,   5,0,sqlState,0,NULL);
    rc = SQLBindParameter(pTrc->handle,7,SQL_PARAM_INPUT,SQL_C_CHAR,SQL_VARCHAR ,8192,0,stmt,0,NULL);
 
