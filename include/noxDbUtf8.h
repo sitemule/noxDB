@@ -902,6 +902,8 @@ void     nox_sqlDiagCollect (PNOX_SQLCONNECT pCon, PUCHAR sqlstmt);
 
 PNOX_SQLCONNECT  nox_sqlConnect(PNOXNODE pSqlParms  );
 #pragma descriptor ( void nox_sqlConnect    (void))
+void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptions);
+#pragma descriptor ( void nox_sqlSetOptions (void))
 
 void nox_sqlDisconnect (
    PNOX_SQLCONNECT * ppCon);

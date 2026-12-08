@@ -2363,10 +2363,12 @@ End-PR;
 //       retrieve the error message. also the getSqlCode() can be usefull
 //
 
-/// TODO - Depricate this !!!!!!!
+///
 // SQL : Set SQL options
 //
-// This needs to be the first call if any SQL options need to be set.
+// Sets options on a connection, or - with *null as the connection - the options for
+// the following nox_sqlConnect() calls that are given no options of their own.
+// The options can also be given to nox_sqlConnect() directly.
 // Supported SQL options are:
 //
 // <h4>upperCaseColName</h4>
@@ -2383,16 +2385,17 @@ End-PR;
 // <h4>sqlNaming</h4>
 // <em>true</em> means that SQL Naming is used and any non qualified tables
 // are searched in the current schema. <em>false</em> means that system naming
-// is used and the tables are searched in the library list.
+// is used and the tables are searched in the library list. Default: false.
 //
-// NOTE: If a pConnection pointer is provided, it will be updated with the connection
 // @param (input) Pointer to connection ( from nox_sqlConnect() ) or *null
-// @param (input) Object tree or JSON string containing SQL options or
-//        <code>*null</code> to use the default options
+// @param (input) Object tree or JSON string (in the job's CCSID) containing SQL options.
+//        A string is parsed, applied and deleted again; an object tree is used as it is
+//        and stays the caller's. With *null as the connection, *null here removes the
+//        options for the following connects.
 ///
 Dcl-PR nox_sqlSetOptions  extproc(*CWIDEN: 'nox_sqlSetOptions');
   pConnection    pointer value;
-  parms          Like(NOX_UTF8) const options(*nopass:*varsize);
+  options        pointer value options(*string:*nopass);
 End-PR;
 
 /// TODO - Depricate this !!!!!!!
@@ -2802,11 +2805,14 @@ End-PR;
 //
 // Returns a connection object to the local database.
 //
-// @param (input) Options (not supported at the moment)
-// @return Connection to local database
+// @param (input) Options: object tree or JSON string (in the job's CCSID), the same
+//        options as nox_sqlSetOptions(). They apply before the connect. Without them,
+//        the options set with nox_sqlSetOptions(*null : ...) apply, if any.
+//        Default: system naming (the library list).
+// @return Connection to local database, *null on an error (see nox_Message())
 ///
 Dcl-PR nox_sqlConnect Pointer extproc(*CWIDEN: 'nox_sqlConnect');
-  parms          Like(NOX_UTF8) const options(*nopass:*varsize);
+  options        pointer value options(*string:*nopass);
 End-PR;
 
 ///
