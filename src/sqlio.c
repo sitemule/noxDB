@@ -2882,29 +2882,55 @@ LONG nox_sqlGetInsertId (PNOX_SQLCONNECT pCon)
    return id ;
 }
 /* -------------------------------------------------------------------
- * Provide options to a pSQL environment - If NULL the use the default
+ * The SQL options as an object graph. A graph is used as it is. Anything else is a zero
+ * terminated string - from RPG "pointer value options(*string)" - in the job's CCSID: it
+ * is converted to UTF-8 and parsed, and *pParsed tells the caller to delete the result.
+ * Returns false when the string is not valid JSON (nox_Message() tells why).
  * ------------------------------------------------------------------- */
-void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptionsP)
+static BOOL optionsNode (PNOXNODE pOptionsP, PNOXNODE * ppOptions, BOOL * pParsed)
 {
+   PUCHAR   str;
+   PUCHAR   utf8;
+   PNOXNODE pOptions;
 
-   PNOX_SQLOPTIONS po = &pCon->options;
-   PNOXNODE pNode;
-
-   // Delete previous settings, if we did that parsing
-   if (pCon->pOptionsCleanup) {
-      nox_NodeDelete (pCon->pOptions);
-   }
-
-   // .. and set the new setting
-   pCon->pOptionsCleanup = false;
+   *ppOptions = NULL;
+   *pParsed   = false;
+   if (pOptionsP == NULL) return true;
    if (ON == nox_isNode(pOptionsP)) {
-      pCon->pOptions = pOptionsP;
-   } else if (pOptionsP != NULL) {
-      pCon->pOptions = nox_ParseString ((PUCHAR) pOptionsP);
-      pCon->pOptionsCleanup = true;
+      *ppOptions = pOptionsP;
+      return true;
    }
+   str = (PUCHAR) pOptionsP;
+   if (*str == '\0') return true;
 
-   pNode    =  nox_GetNodeChild (pCon->pOptions);
+   utf8 = memAlloc (strlen(str) * 4 + 1);
+   XlateString (xlate_job_to_1208, utf8, str);
+   // Only a JSON object: anything else would go to the XML parser, that takes almost any text
+   for (str = utf8; *str == ' ' || *str == '\t' || *str == '\n' || *str == '\r'; str++);
+   if (*str != '{') {   // UTF-8 here
+      memFree ((PVOID *) &utf8);
+      jxError = true;
+      stra2e (jxMessage , "The SQL options are not a JSON object");
+      return false;
+   }
+   pOptions = nox_ParseString (utf8);
+   memFree ((PVOID *) &utf8);
+   if (jxError) {
+      nox_NodeDelete (pOptions);
+      return false;
+   }
+   *ppOptions = pOptions;
+   *pParsed   = (pOptions != NULL);
+   return true;
+}
+/* -------------------------------------------------------------------
+ * Apply SQL options to a connection - false if the SQL CLI refused one
+ * ------------------------------------------------------------------- */
+static BOOL applyOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptions)
+{
+   PNOX_SQLOPTIONS po = &pCon->options;
+   PNOXNODE pNode = nox_GetNodeChild (pOptions);
+
    while (pNode) {
       int rc = SQL_SUCCESS;
       PUCHAR name, value;
@@ -2924,7 +2950,7 @@ void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptionsP)
       }
       else if (a_memiBeginsWith(name , "sqlNaming")) {
          po->sqlNaming = *value == 't' ? ON:OFF; // for true
-         attrParm = po->sqlNaming == OFF; // sysname is invers of SQL naming :(
+         attrParm = po->sqlNaming == ON ? SQL_FALSE : SQL_TRUE; // system naming is the inverse of SQL naming
          rc = SQLSetConnectAttr     (pCon->hdbc , SQL_ATTR_DBC_SYS_NAMING, &attrParm  , 0);
       }
       // NOTE !! hexSort can only be set at environlevel - befor connect time !!!
@@ -2933,7 +2959,7 @@ void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptionsP)
       //}
       if (rc  != SQL_SUCCESS ) {
          check_error (pCon, NULL);
-         return ; // we have an error
+         return false; // we have an error
       }
 
       /* more to come....
@@ -2945,6 +2971,35 @@ void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptionsP)
       */
       pNode = nox_GetNodeNext(pNode);
    }
+   return true;
+}
+/* -------------------------------------------------------------------
+ * Options set with no connection (*null): used by the following nox_sqlConnect calls
+ * that are given no options of their own. noxDbUtf8 owns this copy.
+ * ------------------------------------------------------------------- */
+static PNOXNODE pDefaultOptions = NULL;
+/* -------------------------------------------------------------------
+ * Set SQL options on a connection, or with pCon NULL: the options for the following
+ * connects. The options are a graph (used as it is, never kept or deleted) or a JSON
+ * string (parsed, applied and deleted again). NULL options with NULL pCon: no defaults.
+ * ------------------------------------------------------------------- */
+void nox_sqlSetOptions (PNOX_SQLCONNECT pCon, PNOXNODE pOptionsP)
+{
+   PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
+   PNOXNODE pOptionsIn = pParms->OpDescList->NbrOfParms >= 2 ? pOptionsP : NULL;
+   PNOXNODE pOptions;
+   BOOL     parsed;
+
+   if (! optionsNode (pOptionsIn, &pOptions, &parsed)) return;
+
+   if (pCon == NULL) {
+      nox_NodeDelete (pDefaultOptions);
+      pDefaultOptions = parsed ? pOptions : nox_NodeClone (pOptions);
+      return;
+   }
+
+   applyOptions (pCon, pOptions);
+   if (parsed) nox_NodeDelete (pOptions);
 }
 /* ------------------------------------------------------------- */
 /* original
@@ -3042,7 +3097,10 @@ PNOX_SQLCONNECT nox_sqlConnect(PNOXNODE pOptionsP)
 PNOX_SQLCONNECT nox_sqlConnect(PNOXNODE pOptionsP)
 {
    PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
-   PNOXNODE  pOptions = pParms->OpDescList->NbrOfParms >= 1 ? pOptionsP : NULL;
+   PNOXNODE  pOptionsIn = pParms->OpDescList->NbrOfParms >= 1 ? pOptionsP : NULL;
+   PNOXNODE  pOptions;
+   BOOL      parsed;
+   BOOL      ok;
    PNOX_SQLCONNECT pCon;
    LONG          attrParm;
    PUCHAR        server = "*LOCAL";
@@ -3146,15 +3204,29 @@ PNOX_SQLCONNECT nox_sqlConnect(PNOXNODE pOptionsP)
       return NULL; // we have an error
    }
 
-   // Note - this is invers: Default to IBM i naming
-   attrParm = pCon->options.sqlNaming == ON ? SQL_FALSE : SQL_TRUE;
-   rc = SQLSetConnectAttr  (pCon->hdbc, SQL_ATTR_SYS_NAMING, &attrParm  , 0);
-   // /* Dont test since the activations groupe might be reclaimed, and a new "session" is on..
-   // if (rc != SQL_SUCCESS ) {
-   //    check_error (NULL);
-   //    nox_sqlDisconnect ();
-   //    return NULL; // we have an error
-   // }
+   // Default to system naming (the library list). This is the connection attribute
+   // SQL_ATTR_DBC_SYS_NAMING - SQL_ATTR_SYS_NAMING is the environment's, and setting that
+   // on the connection did nothing: noxDbUtf8 always had SQL naming (issue #164)
+   attrParm = po->sqlNaming == ON ? SQL_FALSE : SQL_TRUE;  // system naming is the inverse
+   rc = SQLSetConnectAttr  (pCon->hdbc, SQL_ATTR_DBC_SYS_NAMING, &attrParm  , 0);
+   if (rc != SQL_SUCCESS ) {
+      check_error (pCon, NULL);
+      nox_sqlDisconnect (&pCon);
+      return NULL; // we have an error
+   }
+
+   // The options - given here, or else set before with nox_sqlSetOptions(*null : ...) -
+   // apply before the connect, where sqlNaming matters (issue #164)
+   if (! optionsNode (pOptionsIn, &pOptions, &parsed)) {
+      nox_sqlDisconnect (&pCon);
+      return NULL; // the options are not valid JSON
+   }
+   ok = applyOptions (pCon, pOptions ? pOptions : pDefaultOptions);
+   if (parsed) nox_NodeDelete (pOptions);
+   if (! ok) {
+      nox_sqlDisconnect (&pCon);
+      return NULL; // we have an error
+   }
 
 
    attrParm = SQL_TXN_NO_COMMIT; // does not work with BLOBS
