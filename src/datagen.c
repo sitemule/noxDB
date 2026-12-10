@@ -24,7 +24,7 @@
 #include <sys/stat.h>
 #include "ostypes.h"
 #include "sndpgmmsg.h"
-#include "trycatch.h"
+#include <except.h>
 #include "rtvsysval.h"
 #include "parms.h"
 #include "utl100.h"
