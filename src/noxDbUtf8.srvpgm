@@ -212,4 +212,5 @@ STRPGMEXP PGMLVL(*CURRENT) SIGNATURE('NOXDBUTF8')
  EXPORT SYMBOL("nox_loadServiceProgramProc")
  EXPORT SYMBOL("nox_callPgm")
  EXPORT SYMBOL("nox_callProc")
+ EXPORT SYMBOL("nox_sqlRowsAffected")
 ENDPGMEXP

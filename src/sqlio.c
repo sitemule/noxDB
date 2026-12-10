@@ -74,6 +74,14 @@ SQLINTEGER nox_sqlCode(PNOX_SQLCONNECT pCon)
    return pCon->sqlCode;
 }
 /* ------------------------------------------------------------- */
+/* The rows the last statement on the connection inserted, updated */
+/* or deleted (SQLRowCount): 0 for DDL, -1 when it failed        */
+/* ------------------------------------------------------------- */
+LONG nox_sqlRowsAffected(PNOX_SQLCONNECT pCon)
+{
+   return pCon->rowsAffected;
+}
+/* ------------------------------------------------------------- */
 static SQLINTEGER getSqlCode(SQLHSTMT hStmt)
 {
    SQLCHAR        buffer[SQL_MAX_MESSAGE_LENGTH + 1];
@@ -348,9 +356,16 @@ int nox_sqlExecDirectTrace(PNOX_SQLCONNECT pCon, PNOX_SQL pSQL , int hstmt, PUCH
    PNOX_TRACE     pTrc = &pCon->sqlTrace;
 
    pCon->sqlCode = 0; // TODO re-entrant !!
+   pCon->rowsAffected = -1;
    memset ( pCon->sqlState , ' ' , 5);
    ts_nowstr(pTrc->tsStart); // TODO !!! not form global
    rc = SQLExecDirect( hstmt, sqlstmt, SQL_NTS);
+   if (rc == SQL_SUCCESS || rc == SQL_SUCCESS_WITH_INFO) {
+      SQLINTEGER rows = -1;
+      if (SQLRowCount (hstmt, &rows) == SQL_SUCCESS) {
+         pCon->rowsAffected = rows;
+      }
+   }
    if (rc != SQL_SUCCESS && rc != SQL_SUCCESS_WITH_INFO) {
       doClose = TRUE;
       jxError = TRUE;

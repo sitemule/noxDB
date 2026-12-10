@@ -2839,6 +2839,20 @@ Dcl-PR nox_sqlCode Int(10) extproc(*CWIDEN: 'nox_sqlCode');
 End-PR;
 
 ///
+// SQL : Get the rows the last statement changed
+//
+// Returns how many rows the previous statement executed on the connection
+// (nox_sqlExec, nox_sqlUpdate, nox_sqlInsert ...) inserted, updated or deleted.
+//
+// @param (input) Pointer to database connection provided by nox_sqlConnect()
+// @return Number of rows; 0 for a statement that changes none (DDL); -1 when
+//         the statement failed
+///
+Dcl-PR nox_sqlRowsAffected Int(10) extproc(*CWIDEN: 'nox_sqlRowsAffected');
+    pConnection   pointer value;
+End-PR;
+
+///
 // SQL : Set trace id
 //
 // Sets a trace id at the current connection which will be added to the trace

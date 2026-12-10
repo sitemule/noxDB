@@ -780,6 +780,7 @@ typedef _Packed struct  {
    LGL           hasError;      // the last statement failed (nox_sqlErrorObject)
    UCHAR         errMsg[512];   // its message, job CCSID
    PUCHAR        errStmt;       // its statement (strdup)
+   LONG          rowsAffected;  // rows the last statement inserted, updated or deleted (SQLRowCount); -1 when it failed
 } NOX_SQLCONNECT, * PNOX_SQLCONNECT;
 
 typedef _Packed struct  {
