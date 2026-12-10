@@ -19,7 +19,7 @@
 
 #include "ostypes.h"
 #include "sndpgmmsg.h"
-#include "trycatch.h"
+#include <except.h>
 #include "parms.h"
 #include "strUtil.h"
 #include "memUtil.h"

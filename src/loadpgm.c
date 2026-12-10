@@ -49,7 +49,7 @@
 #include "varchar.h"
 #include "apierr.h"
 #include "parms.h"
-#include "trycatch.h"
+#include <except.h>
 #include "strUtil.h"
 #include "memUtil.h"
 #include "xlate.h"
@@ -279,13 +279,13 @@ _SYSPTR nox_loadServiceProgram (PUCHAR lib , PUCHAR srvPgm)
    sprintf(srvPgm_ ,"%-10.10s", srvPgm);
    sprintf(lib_    ,"%-10.10s", lib);
 
-   try {
-      pgm = rslvsp(WLI_SRVPGM , srvPgm_  , lib_  , _AUTH_OBJ_MGMT);
-   }
-   catch (NULL) {
-      pgm = NULL;
-   }
+   // Not there (or no authority): rslvsp ends with an escape message
+   #pragma exception_handler (notThere, 0, _C1_ALL, _C2_MH_ESCAPE, _CTLA_HANDLE_NO_MSG)
+   pgm = rslvsp(WLI_SRVPGM , srvPgm_  , lib_  , _AUTH_OBJ_MGMT);
+   #pragma disable_handler
    return pgm;
+notThere:
+   return NULL;
 }
 /* ------------------------------------------------------------- */
 _SYSPTR nox_loadProc (_SYSPTR srvPgm ,  PUCHAR procName)
@@ -326,13 +326,13 @@ _SYSPTR nox_loadProgram (PUCHAR lib , PUCHAR pgm)
    sprintf(pgm_ , "%-10.10s" , pgm);
    sprintf(lib_ , "%-10.10s" , lib);
 
-   try {
-      pPgm = rslvsp(WLI_PGM , pgm_  , lib_  , _AUTH_OBJ_MGMT);
-   }
-   catch (NULL) {
-      pPgm = NULL;
-   }
+   // Not there (or no authority): rslvsp ends with an escape message
+   #pragma exception_handler (notThere, 0, _C1_ALL, _C2_MH_ESCAPE, _CTLA_HANDLE_NO_MSG)
+   pPgm = rslvsp(WLI_PGM , pgm_  , lib_  , _AUTH_OBJ_MGMT);
+   #pragma disable_handler
    return pPgm;
+notThere:
+   return NULL;
 }
 /* ------------------------------------------------------------- *\
    Buffer side helpers - EBCDIC (job CCSID)
