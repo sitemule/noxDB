@@ -17,7 +17,7 @@
 #include "ostypes.h"
 #include "varchar.h"
 #include "sndpgmmsg.h"
-#include "trycatch.h"
+#include <except.h>
 // #include "rtvsysval.h"
 #include "parms.h"
 #include "memUtil.h"
@@ -101,15 +101,17 @@ static void indent (PSTREAM pStream , int indent)
 void checkParentRelation(PNOXNODE pNode , PNOXNODE pParent)
 {
 	 if (pNode->pNodeParent != pParent) {
-		try {
-			joblog("Invalid parent relation %s , %s for %s",
-				pNode->pNodeParent->Name,
-				pParent->Name,
-				pNode->Name
-			);
-		}
-		catch (NULL) ;
+		// A broken parent may point anywhere: the handler keeps the log line from ending the job
+		#pragma exception_handler (badNode, 0, _C1_ALL, _C2_MH_ESCAPE, _CTLA_HANDLE_NO_MSG)
+		joblog("Invalid parent relation %s , %s for %s",
+			pNode->pNodeParent->Name,
+			pParent->Name,
+			pNode->Name
+		);
+		#pragma disable_handler
 	 }
+badNode:
+   ;
 }
 /* --------------------------------------------------------------------------- */
 static void  jsonStreamPrintObject  (PNOXNODE pParent, PSTREAM pStream, SHORT level)
