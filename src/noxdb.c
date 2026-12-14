@@ -347,10 +347,18 @@ static void jx_NodeFree(PJXNODE pNode)
 /* --------------------------------------------------------------------------- */
 void jx_NodeRename(PJXNODE pNode, PUCHAR name)
 {
+   PUCHAR newName;
+
    if (pNode == NULL) return;
 
+   // Renaming a node to the name it has (jx_NodeMoveInto from jx_MergeObjects does):
+   // nothing to do - and the caller goes on using its pointer to the name
+   if (name == pNode->Name) return;
+
+   // Copy before the old name is freed: "name" can point into it
+   newName = memStrDup(name);
    memFree(&pNode->Name);
-   pNode->Name = memStrDup(name);
+   pNode->Name = newName;
 }
 //  --------------------------------------------------------------------------- */
 PUCHAR nodevalue  (PJXNODE p)
@@ -1505,7 +1513,7 @@ PJXNODE jx_NodeMoveInto (PJXNODE  pDest, PUCHAR name , PJXNODE pSource)
    jx_NodeRename(pSource , name);
 
 
-   pTempNode  = jx_GetNode  (pDest, name );
+   pTempNode  = jx_GetNode  (pDest, pSource->Name );  // not "name": it can be the name just replaced
    if (pTempNode == NULL) {
    // if (pSource->type == VALUE) {
    //    jx_NodeSet (pDest , pSource->Value);
