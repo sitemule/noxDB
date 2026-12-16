@@ -54,6 +54,39 @@ void getLibraryForSysPtr (_SYSPTR proc, UCHAR * lib)
 }
 
 /* ------------------------------------------------------------- */
+static PUCHAR trimName (PUCHAR out, PUCHAR name)
+{
+   int len = 10;
+   memcpy (out, name, 10);
+   while (len > 0 && out[len-1] == ' ') len--;
+   out[len] = '\0';
+   return out;
+}
+// noxDB never loads one of its own service programs: an application
+// that passes a program name from a request must not reach noxDB's
+// exports (they run SQL, commands and file access). Checked on the
+// resolved object, so *LIBL or another library makes no difference.
+static BOOL isNoxServiceProgram (_SYSPTR pgm)
+{
+   static const char * own [] = { "JSONXML   ", "NOXDB2    ", "NOXDBUTF8 " };
+   _MPTR_Template_T op;
+   int i;
+
+   if (pgm == NULL) return FALSE;
+   op.Obj_Ptr.Template_Size = sizeof(op);
+   matptr (&op, pgm);
+   for (i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
+      if (memcmp (op.Obj_Ptr.Object_ID.Name, own[i], 10) == 0) {
+         UCHAR lib [11];
+         UCHAR obj [11];
+         jx_joblog ("noxDB: %s/%s is a noxDB service program - not loaded",
+            trimName (lib, op.Obj_Ptr.Library_ID.Name), trimName (obj, op.Obj_Ptr.Object_ID.Name));
+         return TRUE;
+      }
+   }
+   return FALSE;
+}
+/* ------------------------------------------------------------- */
 _SYSPTR jx_loadServiceProgram (PUCHAR lib , PUCHAR srvPgm)
 {
    UCHAR srvPgm_  [11];
@@ -67,6 +100,7 @@ _SYSPTR jx_loadServiceProgram (PUCHAR lib , PUCHAR srvPgm)
    #pragma exception_handler (notThere, 0, _C1_ALL, _C2_MH_ESCAPE, _CTLA_HANDLE_NO_MSG)
    pgm = rslvsp(WLI_SRVPGM , srvPgm_  , lib_  , _AUTH_OBJ_MGMT);
    #pragma disable_handler
+   if (isNoxServiceProgram (pgm)) return NULL;
    return pgm;
 notThere:
    return NULL;
@@ -88,10 +122,13 @@ _SYSPTR jx_loadProc (_SYSPTR srvPgm ,  PUCHAR procName)
    if (srvPgm == NULL) return NULL;
 
    ec.Bytes_Provided = sizeof(ec);
+   ec.Bytes_Available = 0;
    apierr.size = sizeof(apierr);
    acInfoLen = sizeof(acinfo);
    QleActBndPgmLong(&srvPgm, &mark , &acinfo , &acInfoLen , &ec);
+   if (ec.Bytes_Available > 0) return NULL;
    proc = QleGetExpLong(&mark , &expNo  , &expLen , procName , &proc , &type , &ec);
+   if (ec.Bytes_Available > 0) return NULL;
    return proc;
 }
 /* ------------------------------------------------------------- */
@@ -647,6 +684,9 @@ static PJXNODE  call    (PJXMETHOD pMethod , PJXNODE parms, ULONG options)
    PUCHAR  pArgBuffer;
    PVOID   argArray[256];
 
+   // Not found, no authority or refused: *NULL, never a call through a null pointer
+   if (pMethod->userMethod == NULL) return NULL;
+
    if ((parms != NULL)
    &&  (parms->signature != NODESIG)) {
       pParms  = jx_ParseString ((PUCHAR) parms, "" );
@@ -1080,12 +1120,14 @@ PJXNODE  jx_ApplicationMeta ( PUCHAR library , PUCHAR program , PUCHAR objectTyp
    if (isProgram) {
       if ( *library == '*' ) {
          _SYSPTR pPgm = jx_loadProgram (library, program);
+         if (pPgm == NULL) return NULL;
          getLibraryForSysPtr ( pPgm , library);
       }
       pPcml = jx_ProgramMeta ( library , program );
    } else {
       if ( *library == '*' ) {
          _SYSPTR pPgm = jx_loadServiceProgram (library, program);
+         if (pPgm == NULL) return NULL;
          getLibraryForSysPtr ( pPgm , library);
       }
       pPcml = jx_ProcedureMeta ( library , program , "*ALL");
