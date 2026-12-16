@@ -41,8 +41,38 @@ dcl-proc main;
     nox_Assert('missing procedure gives *null' :
         nox_CallProcedure('*LIBL' : 'CALLSRV' : 'NOSUCHPROC' : '{}') = *null);
 
+    // --- noxDB never loads one of its own service programs ------------------
+    nox_Assert('noxDB itself is not loaded over *LIBL' :
+        nox_LoadServiceProgramProc('*LIBL' : 'NOXDBUTF8' : 'nox_NewObject') = *null);
+    nox_Assert('noxDB itself is not called over *LIBL' :
+        nox_CallProcedure('*LIBL' : 'NOXDBUTF8' : 'nox_MemUse' : '{}') = *null);
+    nox_Assert('noxDB in its own library is not loaded' :
+        nox_LoadServiceProgramProc(noxLibrary() : 'NOXDBUTF8' : 'nox_NewObject') = *null);
+    nox_Assert('classic noxDB is not loaded either' :
+        nox_LoadServiceProgramProc('*LIBL' : 'JSONXML' : 'jx_NewObject') = *null);
+    nox_Assert('another service program still loads (QSYS/QLEAWI)' :
+        nox_LoadServiceProgramProc('QSYS' : 'QLEAWI' : 'QleGetExp') <> *null);
+
     nox_Assert('no memory leak' : not nox_MemLeak());
     nox_Assert('End callpgm');
+end-proc;
+
+// ------------------------------------------------------------------------------------
+// The library NOXDBUTF8 is found in over the library list
+// ------------------------------------------------------------------------------------
+dcl-proc noxLibrary;
+    dcl-pi *n char(10) end-pi;
+    dcl-s pCon pointer;
+    dcl-s pRow pointer;
+    dcl-s lib  char(10);
+    pCon = nox_sqlConnect();
+    pRow = nox_sqlResultRow(pCon :
+        'select objlib as "lib" from table(qsys2.object_statistics(' +
+        '''*LIBL'', ''*SRVPGM'', ''NOXDBUTF8'')) x fetch first 1 rows only');
+    lib = nox_GetStr(pRow : 'lib' : '*LIBL');
+    nox_Delete(pRow);
+    nox_sqlDisconnect(pCon);
+    return lib;
 end-proc;
 
 // ------------------------------------------------------------------------------------
