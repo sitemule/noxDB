@@ -716,6 +716,8 @@ typedef _Packed struct  {
    SQLCHAR       header[256];
    SQLCHAR       text[128];
    BOOL          isId;
+   SQLINTEGER    ccsid;        // the column's CCSID (LOB columns)
+   SQLSMALLINT   fetchType;    // the C type a LOB is read with - see nox_sqlOpen
 } NOXCOL, * PNOXCOL;
 
 

@@ -937,18 +937,39 @@ PNOX_SQL nox_sqlOpen(PNOX_SQLCONNECT pCon, PUCHAR sqlstmt , PNOXNODE pSqlParmsP,
          pCol->displaysize = pCol->collen;
       }
 
+      pCol->data      = NULL;
+      pCol->ccsid     = 0;
+      pCol->fetchType = 0;
+
       switch( pCol->coltype) {
          case SQL_BOOLEAN:
             pCol->collen = pCol->collen = 6; // size of "false" + null
             break;
 
-         case SQL_BLOB:
+         // LOBs are read in parts: the first 1 MB, then 4 MB at a time (getColData).
+         // In UTF-8 mode the CLI keeps storage in the job - about 60 KB for every
+         // statement and column where SQLGetCol converts a CLOB or DBCLOB to UTF-8 (C
+         // type SQL_CLOB or SQL_CHAR); it is not given back before the job ends, and a
+         // server job grew until its heap was full (noxDB issue #169). The CLI keeps
+         // nothing when it does not convert to UTF-8, so:
+         // - a CLOB in CCSID 1208 (or 65535) is read as SQL_BLOB: its bytes are UTF-8
+         // - any other CLOB and a DBCLOB as SQL_DBCLOB: UTF-16, converted by us
+         // (SQLBindCol with SQL_CLOB keeps nothing either, but the CLI refuses a bound
+         // buffer over about 16 MB and cuts a value longer than the buffer.)
          case SQL_CLOB:
-   //           pCol->collen = pCol->displaysize * 2;
-   //           pCol->data = (SQLCHAR *) malloc (pCol->collen);
+            SQLColAttribute (pSQL->pstmt->hstmt, i+1, SQL_DESC_COLUMN_CCSID, NULL, 0, NULL, &pCol->ccsid);
+            pCol->fetchType = (pCol->ccsid == 1208 || pCol->ccsid == 65535) ? SQL_BLOB : SQL_DBCLOB;
             pCol->collen = 1048576L;  // 1MEGABYTES
-   //            pCol->data = (SQLCHAR *) malloc (pCol->collen);  // 1MEGABYTES
-   //            rc = SQLBindCol (pSQL->pstmt->hstmt, i+1, SQL_C_BINARY , pCol->data, pCol->collen, &pCol->outlen);
+            break;
+
+         case SQL_DBCLOB:
+            pCol->fetchType = SQL_DBCLOB;
+            pCol->collen = 1048576L;  // 1MEGABYTES
+            break;
+
+         case SQL_BLOB:
+            pCol->fetchType = SQL_BLOB;
+            pCol->collen = 1048576L;  // 1MEGABYTES
             break;
 
          case SQL_WCHAR:
@@ -1066,56 +1087,89 @@ static BOOL cliGetCol (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR 
 /* LONG_MAX for LOB and graphic columns, so a CLOB over 1 MB was  */
 /* written past the buffer, the heap was broken and every later   */
 /* request in the job failed with MCH3402.                        */
-/* A longer value: the first call gives its total length; the     */
-/* second call reads the rest into a buffer of its own and gives  */
-/* the length of that rest - so the part the first call got is    */
-/* total - rest, whatever the CLI kept for a terminator.          */
+/* A longer value is read on in parts of NOX_LOB_PART bytes: one  */
+/* SQLGetCol of more than about 16 MB ends in MCH5003 inside the  */
+/* CLI (and a bound buffer that size is refused).                 */
+/* Each call that cuts the value (SQL_SUCCESS_WITH_INFO) gives    */
+/* the length still to come from where it started - on 7.3 too    */
+/* long by one byte for SQL_BLOB and SQL_CLOB, by two for         */
+/* SQL_DBCLOB - so what a call wrote is its length minus the next */
+/* call's (the extra cancels out). The last part (SQL_SUCCESS)    */
+/* has its exact length: the call before it filled its buffer.    */
 /* *pOutLen: the length, or SQL_NULL_DATA. The buffer always has  */
 /* two bytes after the value for a (UNICODE) zero termination.    */
 /* ------------------------------------------------------------- */
+#define NOX_LOB_PART 4194304L
+static BOOL getColLength (PNOX_SQL pSQL, PUCHAR * pAll)
+{
+   memFree (pAll);
+   cliExceptionError (pSQL, "SQLGetCol", "length");  // not as tested - do not guess
+   return FALSE;
+}
 static BOOL getColData (PNOX_SQL pSQL, SQLSMALLINT col, SQLSMALLINT type, PUCHAR * pBuf, SQLINTEGER * pOutLen)
 {
    PUCHAR     buf  = *pBuf;
-   PUCHAR     rest, all;
+   PUCHAR     part = NULL, all = NULL, prev;
    SQLINTEGER size = memSize(buf) - 2;   // keep 2 bytes for the zero termination
-   SQLINTEGER total = 0, restLen = 0, first;
+   SQLINTEGER total = 0, prevLen, prevSize, len = 0, written, pos = 0;
    SQLRETURN  rc;
+
+   // The buffer has grown for a long value in a column before: never offer the CLI more
+   // than a part (MCH5003 above about 16 MB)
+   if (size > NOX_LOB_PART) size = NOX_LOB_PART;
 
    if (! cliGetCol (pSQL, col, type, buf, size, &total, &rc)) return FALSE;
 
-   // NULL, or it fits with room for any terminator the CLI wrote
-   if (total == SQL_NULL_DATA || (total >= 0 && total + 2 <= size)) {
+   // NULL, or all of it (with room for any terminator the CLI wrote)
+   if (total == SQL_NULL_DATA
+   || (total >= 0 && total <= size && (rc == SQL_SUCCESS || total + 2 <= size))) {
       *pOutLen = total;
       return TRUE;
+   }
+   if (total < 0) {   // SQL_NO_TOTAL: not given for local data
+      return getColLength (pSQL, &all);
    }
 
-   // Longer than the buffer (or right at its end): read on
-   if (total < 0) total = size;   // SQL_NO_TOTAL: not given for local data - be safe
-   rest = memAlloc (total + 4);
-   if (! cliGetCol (pSQL, col, type, rest, total + 2, &restLen, &rc)) {
-      memFree (&rest);
-      return FALSE;
+   // Cut: read on. Each part is copied whole before the next call tells how much of it
+   // was the value - so room for one part more than the total
+   all  = memAlloc (total + NOX_LOB_PART + 4);
+   part = memAlloc (NOX_LOB_PART);
+   prev = buf;  prevSize = size;  prevLen = total;
+   for (;;) {
+      memcpy (all + pos , prev , prevSize);
+      if (! cliGetCol (pSQL, col, type, part, NOX_LOB_PART, &len, &rc)) {
+         memFree (&part);
+         memFree (&all);
+         return FALSE;
+      }
+      if (rc == SQL_NO_DATA_FOUND || len < 0) {
+         memFree (&part);
+         return getColLength (pSQL, &all);
+      }
+      written = prevLen - len;
+      if (rc == SQL_SUCCESS && written > prevSize) {
+         written = prevSize;   // the last length is exact, the one before was too long
+      }
+      if (written < 0 || written > prevSize || pos + written + len > total) {
+         memFree (&part);
+         return getColLength (pSQL, &all);
+      }
+      pos += written;
+      if (rc == SQL_SUCCESS) {        // the last part
+         if (len > NOX_LOB_PART) {
+            memFree (&part);
+            return getColLength (pSQL, &all);
+         }
+         memcpy (all + pos , part , len);
+         pos += len;
+         break;
+      }
+      prev = part;  prevSize = NOX_LOB_PART;  prevLen = len;
    }
-   if (rc == SQL_NO_DATA_FOUND || restLen <= 0) {
-      // nothing more: the first call had it all
-      memFree (&rest);
-      *pOutLen = total;
-      return TRUE;
-   }
-   first = total - restLen;
-   if (first < 0 || first > size) {
-      // not as the CLI documents it - do not guess, fail the statement
-      memFree (&rest);
-      cliExceptionError (pSQL, "SQLGetCol", "length");
-      return FALSE;
-   }
-   all = memAlloc (total + 4);
-   memcpy (all , buf , first);
-   memcpy (all + first , rest , restLen);
-   memFree (&rest);
+   memFree (&part);
    memFree (pBuf);
    *pBuf    = all;
-   *pOutLen = total;
+   *pOutLen = pos;
    return TRUE;
 }
 /* ------------------------------------------------------------- */
@@ -1156,6 +1210,7 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
       for (i = 0; i < pSQL->nresultcols; i++) {
 
          PNOXCOL pCol = &pSQL->cols[i];
+         PUCHAR  lob  = NULL;   // a LOB read as UTF-16, in UTF-8
          buflen =0;
 
          // TODO - Work arround !!! first get the length - if null, the dont try the get data
@@ -1165,6 +1220,21 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
          switch (pCol->coltype) {
          case SQL_BLOB:
          case SQL_CLOB:
+         case SQL_DBCLOB:
+            // Never as SQL_CLOB / SQL_CHAR: the CLI keeps storage for that (see nox_sqlOpen)
+            if (! getColData (pSQL, i+1, pCol->fetchType, &buf, &buflen)) {
+               nox_NodeDelete (pRow);
+               memFree(&buf);
+               return NULL; // the error is set: pSQL->rc is SQL_ERROR
+            }
+            if (pCol->fetchType == SQL_DBCLOB && buflen != SQL_NULL_DATA) {
+               // UTF-8 takes up to 3 bytes for 2 bytes of UTF-16 (a surrogate pair: 4 for 4)
+               LONG outLen;
+               lob = memAlloc (buflen / 2 * 3 + 4);
+               outLen = buflen > 0 ? XlateBuffer (xlate_1200_to_1208, lob , buf, buflen) : 0;
+               lob[outLen < 0 ? 0 : outLen] = '\0';
+            }
+            break;
          case SQL_WCHAR:
          case SQL_WVARCHAR:
          case SQL_GRAPHIC:
@@ -1276,11 +1346,12 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
                }
 
                default: {
-                  PUCHAR p = buf;
+                  PUCHAR p = lob ? lob : buf;
                   int len;
 
                   if (pCol->coltype != SQL_BLOB
-                  &&  pCol->coltype != SQL_CLOB) {
+                  &&  pCol->coltype != SQL_CLOB
+                  &&  pCol->coltype != SQL_DBCLOB) {
                      len = a_str_trim_len(p);
                      p[len] = '\0';
                   }
@@ -1306,6 +1377,7 @@ PNOXNODE nox_sqlFormatRow  (PNOX_SQL pSQL)
                }
             }
          }
+         if (lob) memFree (&lob);
       }
       memFree(&buf);
 
