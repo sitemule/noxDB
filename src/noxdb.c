@@ -1513,7 +1513,9 @@ PJXNODE jx_NodeMoveInto (PJXNODE  pDest, PUCHAR name , PJXNODE pSource)
    jx_NodeRename(pSource , name);
 
 
-   pTempNode  = jx_GetNode  (pDest, pSource->Name );  // not "name": it can be the name just replaced
+   // not "name": it can be the name just replaced (#167). A NULL source - like
+   // json_moveObjectInto(o : 'x' : *NULL) - has no name: look "name" up, as before
+   pTempNode  = jx_GetNode  (pDest, pSource ? pSource->Name : name);
    if (pTempNode == NULL) {
    // if (pSource->type == VALUE) {
    //    jx_NodeSet (pDest , pSource->Value);

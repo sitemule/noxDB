@@ -14,6 +14,11 @@
 // with some other allocations in between, and counts the times
 // the object was not intact. Expected: "fails": 0
 // (before the fix: about 1 of 800 merges).
+//
+// The fix made jx_NodeMoveInto read the source node's name, so
+// json_moveObjectInto(pObj : 'access' : *null) - a lookup that
+// found nothing - ended in MCH3601. It is a no-op again.
+// Expected: "nullSource": "{}"
 // -------------------------------------------------------------
 Ctl-Opt BndDir('NOXDB') dftactgrp(*NO) ACTGRP('QILE') main(main);
 /include qrpgleRef,noxdb
@@ -35,6 +40,14 @@ dcl-proc main;
     Dcl-S  firstFail   Int(10);
     Dcl-S  firstDoc    VarChar(4000);
     Dcl-S  pad         VarChar(600);
+    Dcl-S  pEmpty      Pointer;
+    Dcl-S  nullSource  VarChar(100);
+
+    // Moving *null into an object: nothing happens
+    pEmpty = json_newObject();
+    json_moveObjectInto(pEmpty : 'access' : *null);
+    nullSource = json_asJsonText(pEmpty);
+    json_delete(pEmpty);
 
     pad = *all'x';
     pDest = newDest();
@@ -79,6 +92,7 @@ dcl-proc main;
     json_setInt(pResult : 'fails'       : fails);
     json_setInt(pResult : 'firstFailAt' : firstFail);
     json_setStr(pResult : 'firstFailDoc': firstDoc);
+    json_setStr(pResult : 'nullSource'  : nullSource);
     json_WriteJsonStmf(pResult:'/prj/noxdb/testout/issue167.json':1208:*OFF);
 
 on-exit;
