@@ -668,7 +668,6 @@ void jx_WriteCsvStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut, PJ
    PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
    JWRITE jWrite;
    PJWRITE pjWrite = &jWrite;
-   UCHAR  mode[32];
    UCHAR  sigUtf8[]  =  {0xef , 0xbb , 0xbf , 0x00};
    UCHAR  sigUtf16[] =  {0xff , 0xfe , 0x00};
    UCHAR  CrLf []= {0x0d, 0x0a , 0x00};
@@ -681,8 +680,7 @@ void jx_WriteCsvStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut, PJ
    if (pNode == NULL) return;
    memset(pjWrite , 0 , sizeof(jWrite));
 
-   sprintf(mode , "wb,codepage=%d", Ccsid);
-   pjWrite->outFile  = fopen ( strTrim(FileName) , mode );
+   pjWrite->outFile  = jx_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "codepage");
    if (pjWrite->outFile == NULL) return;
 
    if (pParms->OpDescList == NULL || pParms->OpDescList->NbrOfParms >= 5) {

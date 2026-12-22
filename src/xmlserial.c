@@ -168,7 +168,6 @@ void jx_WriteXmlStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut , P
 {
    FILE * f;
    iconv_t Iconv;
-   UCHAR mode[32];
    PUCHAR enc;
    PUCHAR sig;
    UCHAR  sigUtf8[]  =  {0xef , 0xbb , 0xbf , 0x00};
@@ -182,8 +181,7 @@ void jx_WriteXmlStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut , P
 
    if (pNode == NULL) return;
 
-   sprintf(mode , "wb,codepage=%d", Ccsid);
-   f = fopen ( strTrim(FileName) , mode );
+   f = jx_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "codepage");
    if (f == NULL) return;
 
    Iconv = XlateOpenDescriptor(OutputCcsid , Ccsid , false);
