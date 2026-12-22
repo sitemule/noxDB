@@ -354,7 +354,6 @@ void nox_WriteJsonStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOut
    PSTREAM pStream;
    NOXWRITER  noxWriter;
    PNOXWRITER pNoxWriter= &noxWriter;
-   UCHAR   mode[32];
    UCHAR  sigUtf8[]  =  {0xef , 0xbb , 0xbf , 0x00};
    UCHAR  sigUtf16[] =  {0xff , 0xfe , 0x00};
 
@@ -370,9 +369,7 @@ void nox_WriteJsonStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOut
    pStream->handle = pNoxWriter;
    pStream->writer = nox_fileWriter;
 
-   sprintf(mode , "wb,o_ccsid=%d", Ccsid);
-   unlink  ( strTrim(FileName)); // Just to reset the CCSID which will not change if file exists
-   pNoxWriter->outFile  = fopen ( strTrim(FileName) , mode );
+   pNoxWriter->outFile  = nox_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "o_ccsid");
    if (pNoxWriter->outFile == NULL) return;
 
    pNoxWriter->doTrim = trimOut;

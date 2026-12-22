@@ -66,7 +66,6 @@ void nox_WriteCsvStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOutP
 
    NOXWRITER noxWriter;
    PNOXWRITER pNoxWriter = &noxWriter;
-   UCHAR  mode[32];
    UCHAR  sigUtf8[]  =  {0xef , 0xbb , 0xbf , 0x00};
    UCHAR  sigUtf16[] =  {0xff , 0xfe , 0x00};
    UCHAR  CrLf []= {0x0d, 0x0a , 0x00};
@@ -79,8 +78,7 @@ void nox_WriteCsvStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOutP
    if (pNode == NULL) return;
    memset(pNoxWriter , 0 , sizeof(noxWriter));
 
-   sprintf(mode , "wb,codepage=%d", Ccsid);
-   pNoxWriter->outFile  = fopen ( strTrim(FileName) , mode );
+   pNoxWriter->outFile  = nox_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "codepage");
    if (pNoxWriter->outFile == NULL) return;
 
    if (options) {
