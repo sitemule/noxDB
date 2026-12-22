@@ -117,6 +117,11 @@ PUCHAR memStrDup(PUCHAR s)
     return p;
 }
 // -------------------------------------------------------------
+// A copy without the trailing blanks - only blanks: a fixed-length
+// field is padded with blanks. Line feed, CR, tab and the other
+// control characters are data and stay (#172; it stripped every
+// trailing byte <= blank before).
+// -------------------------------------------------------------
 PUCHAR memStrTrimDup(PUCHAR s)
 {
     PUCHAR p;
@@ -126,7 +131,7 @@ PUCHAR memStrTrimDup(PUCHAR s)
     if (s == NULL) return NULL;
 
     for (t=s; *t ; t++) {
-       if (*t > ' ') len = (t - s) + 1;
+       if (*t != ' ') len = (t - s) + 1;
     }
     p = memAlloc (len+1);
     memcpy (p , s , len); // Copy the string including the zerotermination

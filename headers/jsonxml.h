@@ -558,6 +558,8 @@ INT64 jx_GetValueInt (PJXNODE pNode , PUCHAR Name  , INT64 dftParm);
 /* Setters variants */
 PJXNODE  jx_SetStrByName (PJXNODE pNode, PUCHAR Name, PUCHAR Value , LGL nullIf);
 #pragma descriptor ( void jx_SetStrByName    (void))
+PJXNODE  jx_SetFixedStrByName (PJXNODE pNode, PUCHAR Name, PUCHAR Value , LGL nullIf);
+#pragma descriptor ( void jx_SetFixedStrByName    (void))
 
 PJXNODE  jx_SetBoolByName (PJXNODE pNode, PUCHAR Name, LGL Value , LGL nullIf);
 #pragma descriptor ( void jx_SetBoolByName    (void))

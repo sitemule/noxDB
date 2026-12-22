@@ -821,6 +821,21 @@ void jx_NodeCloneAndReplace (PJXNODE pDest , PJXNODE pSource)
 /* ---------------------------------------------------------------------------
    This works great, have to go back and update the "cloneFormat" logic to do similar
    --------------------------------------------------------------------------- */
+static void jx_NodeSetAsIs (PJXNODE pNode , PUCHAR Value);
+/* ---------------------------------------------------------------------------
+   Set a value that is in a tree already (copy, merge) by name: as it is, not
+   trimmed a second time - jx_SetValueByName trims trailing blanks (#172)
+   --------------------------------------------------------------------------- */
+static PJXNODE jx_SetValueByNameAsIs (PJXNODE pDest, PUCHAR name, PUCHAR Value, NODETYPE type)
+{
+   PJXNODE pNode = jx_SetValueByName (pDest , name , Value , type);
+   if (pNode && pNode->type != POINTER_VALUE && pNode->Value && Value) {
+      memFree (&pNode->Value);
+      pNode->Value = memStrDup(Value);
+   }
+   return pNode;
+}
+/* --------------------------------------------------------------------------- */
 void  jx_MergeList (PJXNODE pDest, PJXNODE pSource, PJWRITE pjWrite, PUCHAR name, PJXNODE pParent, MERGEOPTION merge)
 {
    PJXNODE  p;
@@ -842,14 +857,15 @@ void  jx_MergeList (PJXNODE pDest, PJXNODE pSource, PJWRITE pjWrite, PUCHAR name
         PUCHAR relName = tempname+1; // Remove first slash absolut and make it relative
         // printf("\n%s - %s : %d val:%s\n" , tempname , pSource->Name, pjWrite->level,pSource->Value);
 
+        // The values are in a tree already: merged as they are, not trimmed again (#172)
         pDestNode = jx_GetNode  (pDest, relName);
         if (pDestNode != NULL) {
            if (merge == MO_MERGE_REPLACE || merge == MO_MERGE_MATCH) {
-              jx_NodeSet(pDestNode , pSource->Value);
+              jx_NodeSetAsIs(pDestNode , pSource->Value);
            }
         } else {
            if (merge == MO_MERGE_REPLACE || merge == MO_MERGE_NEW ) {
-              pEdt = jx_SetValueByName  (pDest , relName, pSource->Value, pSource->type);
+              pEdt = jx_SetValueByNameAsIs (pDest , relName, pSource->Value, pSource->type);
               pEdt->isLiteral = pSource->isLiteral;
            }
         }
@@ -874,7 +890,8 @@ PJXNODE  jx_InsertByName (PJXNODE pDest , PUCHAR name , PJXNODE pSource )
        pNode  =  jx_NodeCopy (pDest, pSource , RL_LAST_CHILD);
        pNode->Name = memStrDup(name);
     } else {
-       pNode  = jx_SetValueByName  (pDest , name , pSource->Value , pSource->type);
+       // as it is in the source - not trimmed again (#172)
+       pNode  = jx_SetValueByNameAsIs (pDest , name , pSource->Value , pSource->type);
        pNode->isLiteral = pSource->isLiteral;
     }
     return pNode;
@@ -898,7 +915,7 @@ PJXNODE  jx_CopyValue (PJXNODE pDest , PUCHAR destName , PJXNODE pSource , PUCHA
       // Need copy: destination could be parent to Source, and therfor be deleted in the process
       PUCHAR pTempValue = memStrDup(pSource->Value);
       BOOL   tempIsLiteral  = pSource->isLiteral;
-      jx_NodeSet (pDest , pTempValue);
+      jx_NodeSetAsIs (pDest , pTempValue); // as it is in the source - not trimmed again (#172)
       pDest->isLiteral = tempIsLiteral;
       memFree (&pTempValue);
    }
@@ -1792,7 +1809,7 @@ PJXNODE jx_NewArray (PJXNODE pDest)
 */
 }
 // ---------------------------------------------------------------------------
-void jx_NodeSet (PJXNODE pNode , PUCHAR Value)
+static void nodeSetValue (PJXNODE pNode , PUCHAR Value, BOOL trimBlanks)
 {
    if (pNode == NULL) return;
 
@@ -1804,8 +1821,25 @@ void jx_NodeSet (PJXNODE pNode , PUCHAR Value)
    freeNodeValue(pNode);
 
    if (Value) {
-     pNode->Value = memStrTrimDup(Value);
+     pNode->Value = trimBlanks ? memStrTrimDup(Value) : memStrDup(Value);
    }
+}
+// ---------------------------------------------------------------------------
+// Set a value from the caller: trailing blanks are removed - a fixed-length
+// RPG field passed with options(*string) comes with its padding. Only blanks:
+// a trailing line feed, CR or tab is data and stays (#172).
+// ---------------------------------------------------------------------------
+void jx_NodeSet (PJXNODE pNode , PUCHAR Value)
+{
+   nodeSetValue (pNode , Value , TRUE);
+}
+// ---------------------------------------------------------------------------
+// Set a value that is in a tree already (copy, merge): as it is - it was
+// trimmed, or kept, when it was set (#172)
+// ---------------------------------------------------------------------------
+static void jx_NodeSetAsIs (PJXNODE pNode , PUCHAR Value)
+{
+   nodeSetValue (pNode , Value , FALSE);
 }
 // ---------------------------------------------------------------------------
 void jx_NodeSetAsPointer (PJXNODE pNode , PUCHAR Value)
@@ -3559,6 +3593,33 @@ PJXNODE  jx_SetStrByName (PJXNODE pNode, PUCHAR Name, PUCHAR Value, LGL nullIf)
    } else {
       return jx_SetValueByName(pNode , Name , Value , VALUE );
    }
+}
+/* -------------------------------------------------------------
+   Set a fixed-length string by name: the value without its
+   trailing blanks - only blanks, never line feeds, CRs, tabs or
+   other control characters (#172). jx_SetStrByName trims blanks
+   too, as jx_NodeSet does today; this is the explicit way, and
+   does the same on noxDB UTF-8 (nox_SetFixedStr), where SetStr
+   stores the value as given.
+   ------------------------------------------------------------- */
+PJXNODE  jx_SetFixedStrByName (PJXNODE pNode, PUCHAR Name, PUCHAR Value, LGL nullIf)
+{
+   PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
+   PJXNODE pRet;
+   PUCHAR  temp;
+   size_t  len;
+
+   if ((pParms->OpDescList->NbrOfParms == 4 && nullIf == ON) || Value == NULL) {
+      return jx_SetValueByName(pNode , Name , NULL , LITERAL );
+   }
+   len = strlen(Value);
+   while (len > 0 && Value[len-1] == ' ') len--;
+   temp = memAlloc (len + 1);
+   memcpy (temp , Value , len);
+   temp[len] = '\0';
+   pRet = jx_SetValueByName(pNode , Name , temp , VALUE );
+   memFree (&temp);
+   return pRet;
 }
 /* -------------------------------------------------------------
    Set Date by name

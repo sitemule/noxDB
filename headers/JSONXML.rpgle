@@ -570,8 +570,36 @@ End-PR;
 // @param (input) New string value
 // @param (input) If this is *ON the value will be set to null regardless of the values
 // @return Changed node
+//
+// @info Trailing blanks are removed (a fixed-length field's padding); a
+//       trailing line feed, CR or tab stays. See also jx_setFixedStr.
 ///
 Dcl-PR jx_setStr pointer extproc(*CWIDEN : 'jx_SetStrByName');
+  node pointer value;
+  nodePath pointer value options(*string);
+  value pointer value options(*string);
+  nullIf ind value options(*nopass);
+End-PR;
+
+///
+// Set fixed-length string value
+//
+// Sets the passed value, without its trailing blanks, to the node pointed to
+// by the passed path expression. For fixed-length char fields: options(*string)
+// passes the whole field, padding included.
+//
+// @param (input) Node
+// @param (input) Node path expression
+// @param (input) New string value - trailing blanks are removed
+// @param (input) If this is *ON the value will be set to null regardless of the values
+// @return Changed node
+//
+// @info Only blanks are removed - a trailing line feed, CR or tab is data and
+//       stays. jx_setStr removes trailing blanks too; jx_setFixedStr says so
+//       explicitly and does the same in noxDB UTF-8 (nox_SetFixedStr), where
+//       nox_SetStr stores the value as given.
+///
+Dcl-PR jx_setFixedStr pointer extproc(*CWIDEN : 'jx_SetFixedStrByName');
   node pointer value;
   nodePath pointer value options(*string);
   value pointer value options(*string);
