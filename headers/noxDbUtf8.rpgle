@@ -544,8 +544,34 @@ End-PR;
 // @param (input) New string value
 // @param (input) If this is *ON the value will be set to null regardless of the values
 // @return Changed node
+//
+// @info The value is stored as given - a char field keeps its trailing
+//       blanks. Use nox_SetFixedStr for fixed-length fields.
 ///
 Dcl-PR nox_SetStr Pointer extproc(*CWIDEN: 'nox_SetStrByNameVC');
+  pNode          Pointer    value;
+  Expresion      Like(NOX_UTF8_1K) const options(*varsize);
+  Value          Like(NOX_UTF8) const options(*varsize);
+  nullIf         ind value options(*nopass);
+End-PR;
+
+///
+// Set fixed-length string value
+//
+// Sets the passed value, without its trailing blanks, to the node pointed to
+// by the passed path expression. For fixed-length char fields, which come
+// with their padding.
+//
+// @param (input) Node
+// @param (input) Node path expression
+// @param (input) New string value - trailing blanks are removed
+// @param (input) If this is *ON the value will be set to null regardless of the values
+// @return Changed node
+//
+// @info Only blanks are removed - a trailing line feed, CR or tab is data and
+//       stays. The same as json_setFixedStr in noxDB.
+///
+Dcl-PR nox_SetFixedStr Pointer extproc(*CWIDEN: 'nox_SetFixedStrByNameVC');
   pNode          Pointer    value;
   Expresion      Like(NOX_UTF8_1K) const options(*varsize);
   Value          Like(NOX_UTF8) const options(*varsize);

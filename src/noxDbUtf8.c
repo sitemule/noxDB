@@ -3454,6 +3454,33 @@ PNOXNODE  nox_SetStrByNameVC (PNOXNODE pNode, PLVARCHAR pName, PLVARCHAR pValue,
    }
    return nox_SetValueByName(pNode , plvc2str(pName) , plvc2str(pValue) ,NOX_VALUE);
 }
+/* -------------------------------------------------------------
+    Set a fixed-length string by name: the value without its
+    trailing blanks - only UTF-8 blanks (x'20'), never line feeds,
+    CRs, tabs or other control characters (#172). nox_SetStr stores
+    the value as given, so a char(10) field came with its padding.
+    The same as json_setFixedStr in noxDB.
+    ------------------------------------------------------------- */
+PNOXNODE  nox_SetFixedStrByNameVC (PNOXNODE pNode, PLVARCHAR pName, PLVARCHAR pValue, LGL nullIf)
+{
+   PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
+   PNOXNODE pRet;
+   PUCHAR   temp;
+   ULONG    len;
+
+   if (pParms->OpDescList->NbrOfParms == 4 && nullIf == ON) {
+      return nox_SetValueByName(pNode , plvc2str(pName) , NULL , NOX_LITERAL );
+   }
+   // A copy: the caller's value is not changed
+   len = pValue->Length;
+   while (len > 0 && pValue->String[len-1] == 0x20) len--;
+   temp = memAlloc (len + 1);
+   memcpy (temp , pValue->String , len);
+   temp[len] = '\0';
+   pRet = nox_SetValueByName(pNode , plvc2str(pName) , temp , NOX_VALUE);
+   memFree ((PVOID *) &temp);
+   return pRet;
+}
 PNOXNODE  nox_StrVC (PLVARCHAR pValue )
 {
    return NewNode (NULL,plvc2str(pValue) ,NOX_VALUE );
