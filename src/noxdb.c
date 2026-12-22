@@ -703,7 +703,11 @@ void jx_WriteCsvStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut, PJ
        break;
    }
 
-   if ( pNode == NULL || pNode->pNodeChildHead  == NULL) return;
+   if ( pNode->pNodeChildHead  == NULL) { // an empty array: only the BOM (#174: the file was left open)
+      fclose(pjWrite->outFile);
+      iconv_close(pjWrite->iconv);
+      return;
+   }
 
    // Arrays - need first child;
    pNode = pNode->pNodeChildHead;

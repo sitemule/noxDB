@@ -13,6 +13,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 #include <iconv.h>
+#include <errno.h>
 
 
 #include <sys/stat.h>
@@ -30,6 +31,8 @@
 
 
 extern int   OutputCcsid;
+extern UCHAR jxMessage[512];
+extern BOOL  jxError;
 extern UCHAR BraBeg, BraEnd, CurBeg, CurEnd, BackSlash, Quot;
 
 
@@ -449,14 +452,30 @@ FILE * jx_OpenStmfForWrite (PUCHAR fileName, int ccsid, PUCHAR createOption)
 
 	if (stat(fileName, &st) != 0) {
 		sprintf(mode , "wb,%s=%d", createOption, ccsid);
-		return fopen (fileName , mode);
+		f = fopen (fileName , mode);
+	} else {
+		f = fopen (fileName , "wb"); // truncates - the object stays
+		if (f != NULL && ccsid > 0 && st.st_ccsid != ccsid) {
+			setStmfCcsid (fileName, ccsid);
+		}
 	}
-
-	f = fopen (fileName , "wb"); // truncates - the object stays
-	if (f != NULL && ccsid > 0 && st.st_ccsid != ccsid) {
-		setStmfCcsid (fileName, ccsid);
+	if (f == NULL) {
+		jx_StmfNotOpen (fileName);
 	}
 	return f;
+}
+/* ---------------------------------------------------------------------------
+	 A stream file could not be opened for writing (#174): the writers returned
+	 without a word. Now json_error() is *ON and json_message() tells why - and
+	 the job log. A successful write leaves the error state as it was.
+	 --------------------------------------------------------------------------- */
+void jx_StmfNotOpen (PUCHAR fileName)
+{
+	int err = errno;
+	jxMessage[0] = '\0';
+	jx_SetMessage( "File %s not open: %s", fileName, strerror(err));
+	jx_joblog ( "%s" , jxMessage);
+	jxError = true;
 }
 /* ---------------------------------------------------------------------------
 	 --------------------------------------------------------------------------- */
@@ -478,15 +497,14 @@ void jx_WriteJsonStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut, P
 
 	pjWrite = jx_newWriter();
 
-	pStream = stream_new (4096);
-	pStream->writer = jx_fileWriter;
-
 	pjWrite->outFile  = jx_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "o_ccsid");
-	if (pjWrite->outFile == NULL) {
+	if (pjWrite->outFile == NULL) { // json_error() / json_message() tell why (#174)
 		jx_deleteWriter(pjWrite);
 		return;
 	}
 
+	pStream = stream_new (4096);
+	pStream->writer = jx_fileWriter;
 	pStream->handle = pjWrite;
 
 	pjWrite->doTrim = (pParms->OpDescList && pParms->OpDescList->NbrOfParms >= 4 && trimOut == OFF) ? FALSE : TRUE;

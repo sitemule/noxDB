@@ -58,6 +58,10 @@ void saveText (PUCHAR file , PUCHAR data)
      FILE * f;
      int l;
      f = fopen(file , "wt,o_ccsid=1208");
+     if (f == NULL) { // curl then reports the missing file (#174)
+        jx_StmfNotOpen (file);
+        return;
+     }
      l = fwrite (data, 1 , strlen(data) , f);
      fclose(f);
 }
