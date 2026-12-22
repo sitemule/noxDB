@@ -503,12 +503,10 @@ void jx_WriteJsonStmf (PJXNODE pNode, PUCHAR FileName, int Ccsid, LGL trimOut, P
 		}
 	}
 
-	// Any ascii will use basic ascii chars for building the document
-	if (Ccsid = 1208 || Ccsid== 1252) {
-		#pragma convert(1252)
-		XlateBufferQ(&pjWrite->braBeg , "[]{}\\\"" , 6, 1252 ,0 ); ;
-		#pragma convert(0)
-	}
+	// The [ ] { } \ " are those of the job CCSID for every target CCSID: jx_newWriter
+	// sets them (#140) and the iconv above converts them with the rest. (Here was an
+	// "if (Ccsid = 1208 || Ccsid== 1252)" - an assignment, so it always ran and
+	// repeated what jx_newWriter does: #173)
 
 	jx_AsJsonStream (pNode , pStream);
 
