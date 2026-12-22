@@ -2873,7 +2873,11 @@ End-PR;
 // @param (input) data to be written to the IFS
 // @param (input) file name and path
 // @param (input) append if *on data will be appended to the file if it exists  else
+// @return *NULL if the file could not be opened (nox_Error() is *ON, nox_Message() tells why)
 //
+// @info A new file is created in CCSID 1208. An existing file is kept - owner,
+//       authorities and a symbolic link stay - and tagged 1208. With append an
+//       existing file is appended to; it is tagged 1208 only when it is empty.
 ///
 Dcl-PR nox_WriteStrStmf  Pointer extproc(*CWIDEN:'nox_WriteStrStmf');
   payload        Like(NOX_UTF8) const options(*varsize);

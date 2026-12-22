@@ -280,14 +280,14 @@ void nox_WriteXmlStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOutP
    Ccsid = Ccsid < 0  ? - Ccsid : Ccsid;
 
    pNoxWriter = nox_NewWriter();
-   pStream = stream_new (4096);
-   pStream->writer = nox_fileWriter;
-
    pNoxWriter->outFile  = nox_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "o_ccsid");
-   if (pNoxWriter->outFile == NULL) {
+   if (pNoxWriter->outFile == NULL) { // nox_Error() / nox_Message() tell why (#174)
       nox_DeleteWriter(pNoxWriter);
       return;
    }
+
+   pStream = stream_new (4096);
+   pStream->writer = nox_fileWriter;
 
    pStream->handle = pNoxWriter;
    pNoxWriter->doTrim = trimOut;

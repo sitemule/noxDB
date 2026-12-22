@@ -365,12 +365,12 @@ void nox_WriteJsonStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOut
 
    if (pNode == NULL) return;
 
+   pNoxWriter->outFile  = nox_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "o_ccsid");
+   if (pNoxWriter->outFile == NULL) return; // nox_Error() / nox_Message() tell why (#174)
+
    pStream = stream_new (4096);
    pStream->handle = pNoxWriter;
    pStream->writer = nox_fileWriter;
-
-   pNoxWriter->outFile  = nox_OpenStmfForWrite ( strTrim(FileName) , Ccsid , "o_ccsid");
-   if (pNoxWriter->outFile == NULL) return;
 
    pNoxWriter->doTrim = trimOut;
    pNoxWriter->iconv  = XlateOpen(1208, Ccsid, false);

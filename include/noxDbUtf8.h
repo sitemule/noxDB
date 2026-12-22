@@ -388,6 +388,7 @@ int cpy (PUCHAR out, PUCHAR in)                                  ;
 void iconvWrite( FILE * f, iconv_t * pIconv, PUCHAR Value, BOOL Esc);
 void iconvPutc( FILE * f, iconv_t * pIconv, UCHAR c);
 FILE * nox_OpenStmfForWrite (PUCHAR fileName, int ccsid, PUCHAR createOption);
+void   nox_StmfNotOpen (PUCHAR fileName);
 void swapEndian(PUCHAR buf, LONG len)                                ;
 LONG xlate(PNOXCOM pJxCom, PUCHAR outbuf, PUCHAR inbuf, LONG len)    ;
 int readBlock(PNOXCOM pJxCom, PUCHAR buf, int size)                  ;

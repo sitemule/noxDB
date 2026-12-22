@@ -100,7 +100,11 @@ void nox_WriteCsvStmf (PNOXNODE pNode, PUCHAR FileName, int CcsidP, LGL trimOutP
          fputs (sigUtf16 , pNoxWriter->outFile);
          break;
    }
-   if ( pNode == NULL || pNode->pNodeChildHead  == NULL) return;
+   if ( pNode->pNodeChildHead  == NULL) { // an empty array: only the BOM (#174: the file was left open)
+      fclose(pNoxWriter->outFile);
+      iconv_close(pNoxWriter->iconv);
+      return;
+   }
 
    // Arrays - need first child;
    pNode = pNode->pNodeChildHead;
