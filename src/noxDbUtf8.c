@@ -856,9 +856,9 @@ PNOXNODE  nox_InsertByNameVC (PNOXNODE pDest , PLVARCHAR name , PNOXNODE pSource
 PNOXNODE  nox_CopyValue (PNOXNODE pDest , PUCHAR destName , PNOXNODE pSource , PUCHAR sourceName)
 {
    PNOXNODE pRes;
-   PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
-   PUCHAR pSourceName = pParms->OpDescList->NbrOfParms >= 3 ? sourceName : "";
-
+   // Called from C with all four parameters: no descriptor, so no parameter
+   // count to look at (#175). A NULL source name is the source node itself.
+   PUCHAR pSourceName = sourceName ? sourceName : "";
 
    pSource = nox_GetNode  (pSource  , pSourceName );
    if (pSource == NULL) return NULL;
@@ -879,7 +879,10 @@ PNOXNODE  nox_CopyValue (PNOXNODE pDest , PUCHAR destName , PNOXNODE pSource , P
 /* --------------------------------------------------------------------------- */
 PNOXNODE  nox_CopyValueVC (PNOXNODE pDest , PLVARCHAR destName , PNOXNODE pSource , PLVARCHAR sourceName)
 {
-   return nox_CopyValue (pDest , plvc2str(destName) , pSource , plvc2str(sourceName));
+   // RPG: sourceName is options(*nopass) - the 4th parameter (#175)
+   PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
+   PUCHAR pSourceName = (pParms->OpDescList->NbrOfParms >= 4) ? plvc2str(sourceName) : "";
+   return nox_CopyValue (pDest , plvc2str(destName) , pSource , pSourceName);
 }
 /* --------------------------------------------------------------------------- */
 PNOXNODE  nox_MoveValue (PNOXNODE pDest , PUCHAR destName , PNOXNODE pSource , PUCHAR sourceName)
