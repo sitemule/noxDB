@@ -185,3 +185,10 @@ example:
 
 test:
 	system -i "CRTBNDRPG PGM($(BIN_LIB)/$(SRC)) SRCSTMF('test/$(SRC).rpgle') DBGVIEW(*ALL)" > error.txt
+
+# Smoke run on the IBM i against the library just built: the core check and every
+# issues/issueNNNN test (see .sitemule/smoke.sh). Exit code = failed checks.
+#   gmake smoke BIN_LIB=<lib> [RUN_LIB=<lib>]
+.PHONY: smoke
+smoke:
+	.sitemule/smoke.sh $(BIN_LIB) $(RUN_LIB)
