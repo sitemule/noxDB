@@ -507,22 +507,85 @@ PNOXSQL nox_sqlOpenVC(PNOXSQLCONNECT pCon, PLVARCHAR sqlstmt , PNOXNODE pSqlParm
 	return nox_sqlOpen (pCon, plvc2str(sqlstmt) , pSqlParms, scroll);
 }
 /* ------------------------------------------------------------- */
+/* The value of a column into *pBuf - grown when the value is     */
+/* longer. SQLGetCol gets the real size of the buffer.            */
+/* A longer value: the first call gives its total length; the     */
+/* second call reads the rest into a buffer of its own and gives  */
+/* the length of that rest - so the part the first call got is    */
+/* total - rest (at most the buffer), whatever the CLI kept for a */
+/* terminator.                                                    */
+/* *pOutLen: the length, or SQL_NULL_DATA (also when the CLI      */
+/* fails). The buffer always has two bytes after the value for a  */
+/* (UNICODE) zero termination.                                    */
+/* ------------------------------------------------------------- */
+static void getColData (SQLHSTMT hstmt, SQLSMALLINT col, SQLSMALLINT type, PUCHAR * pBuf, SQLINTEGER * pOutLen)
+{
+	PUCHAR     buf  = *pBuf;
+	PUCHAR     rest, all;
+	SQLINTEGER size = memSize(buf) - 2;   // keep 2 bytes for the zero termination
+	SQLINTEGER total = 0, restLen = 0, first;
+	SQLRETURN  rc;
+
+	rc = SQLGetCol (hstmt, col, type, buf, size, &total);
+	if (rc == SQL_ERROR || rc == SQL_INVALID_HANDLE) {
+		*pOutLen = SQL_NULL_DATA;
+		return;
+	}
+
+	// NULL, or it fits with room for any terminator the CLI wrote
+	if (total == SQL_NULL_DATA || (total >= 0 && total + 2 <= size)) {
+		*pOutLen = total;
+		return;
+	}
+
+	// Longer than the buffer (or right at its end): read on
+	if (total < 0) total = size;   // SQL_NO_TOTAL: not given for local data - be safe
+	rest = memAlloc (total + 4);
+	rc = SQLGetCol (hstmt, col, type, rest, total + 2, &restLen);
+	if (rc == SQL_NO_DATA_FOUND || rc == SQL_ERROR || rc == SQL_INVALID_HANDLE || restLen <= 0) {
+		// nothing more: the first call had what fits
+		memFree (&rest);
+		*pOutLen = min(total, size);
+		return;
+	}
+	// Seen on 7.3: a cut value's total is one byte more than the value, for CLOB and BLOB;
+	// the rest of a CLOB comes with its terminator, the rest of a BLOB without one
+	first = total - restLen;
+	if (first > size) first = size;
+	if (first < 0) {
+		// not as the CLI documents it - keep what is surely in the buffer
+		memFree (&rest);
+		*pOutLen = size;
+		return;
+	}
+	total = first + restLen;
+	all = memAlloc (total + 4);
+	memcpy (all , buf , first);
+	memcpy (all + first , rest , restLen);
+	if (type != SQL_BLOB && total > 0 && all [total - 1] == '\0') total --; // the CLI's terminator
+	memFree (&rest);
+	memFree (pBuf);
+	*pBuf    = all;
+	*pOutLen = total;
+}
+/* ------------------------------------------------------------- */
 PNOXNODE nox_sqlFormatRow  (PNOXSQL pSQL)
 {
 	int i;
 	PNOXNODE pRow;
 	SQLINTEGER buflen, datatype;
+	PUCHAR buf;
 
 	if ( pSQL->rc == SQL_SUCCESS
 	||   pSQL->rc == SQL_SUCCESS_WITH_INFO ) {
 		jxError = false;
 
 		pRow = nox_NewObject();
+		buf = memAlloc (1048576 + 2); // one meg - grown for a longer value
 
 		for (i = 0; i < pSQL->nresultcols; i++) {
 
 			PNOXCOL pCol = &pSQL->cols[i];
-			UCHAR buf [1048576]; // one meg
 
 			// TODO - Work arround !!! first get the length - if null, the dont try the get data
 			// If it has a pointer value, the API will fail..
@@ -536,10 +599,10 @@ PNOXNODE nox_sqlFormatRow  (PNOXSQL pSQL)
 			case SQL_WVARCHAR:
 			case SQL_GRAPHIC:
 			case SQL_VARGRAPHIC:
-				SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , sizeof(buf), &buflen);
+				getColData (pSQL->pstmt->hstmt, i+1, pCol->coltype, &buf, &buflen);
 				break;
 			default:
-				SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , sizeof(buf), &buflen);
+				getColData (pSQL->pstmt->hstmt, i+1, SQL_CHAR, &buf, &buflen);
 			}
 
 
@@ -548,14 +611,14 @@ PNOXNODE nox_sqlFormatRow  (PNOXSQL pSQL)
 				nox_NodeInsert (pRow , RL_LAST_CHILD, pCol->colname , NULL,  NOX_LITERAL );
 			} else {
 
-				buf[buflen] = '\0';
+				memset (buf + buflen, 0, 2); // Zero term - also UNICODE; getColData keeps room for it
 
 				switch( pCol->coltype) {
 					case SQL_WCHAR:
 					case SQL_WVARCHAR:
 					case SQL_GRAPHIC:
 					case SQL_VARGRAPHIC: {
-						UCHAR temp [32768];
+						PUCHAR temp;
 						PUCHAR pInBuf = buf;
 						size_t OutLen;
 						size_t inbytesleft;
@@ -568,10 +631,14 @@ PNOXNODE nox_sqlFormatRow  (PNOXSQL pSQL)
 							if ( * (PSHORT) (pInBuf + inbytesleft - 2) > 0x0020) break;
 							}
 						}
+						// XlateXdBuf lets iconv write up to four times the input
+						temp = memAlloc (inbytesleft * 4 + 1);
 						OutLen = XlateXdBuf  (pSQL->pCon->pCd, temp , pInBuf, inbytesleft);
+						if (OutLen == (ULONG) -1) OutLen = 0; // not converted
 						temp[OutLen] = '\0';
 
 						nox_NodeInsert (pRow , RL_LAST_CHILD, pCol->colname , temp,  pCol->nodeType );
+						memFree (&temp);
 
 						break;
 					}
@@ -633,6 +700,7 @@ PNOXNODE nox_sqlFormatRow  (PNOXSQL pSQL)
 				}
 			}
 		}
+		memFree (&buf);
 		return pRow; // Found
 
 	} else {
