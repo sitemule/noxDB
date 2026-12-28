@@ -1087,11 +1087,8 @@ PJXSQL jx_sqlOpen(PUCHAR sqlstmt , PJXNODE pSqlParmsP, LONG formatP , LONG start
          case SQL_CLOB:
  //           pCol->collen = pCol->displaysize * 2;
  //           pCol->data = (SQLCHAR *) malloc (pCol->collen);
-            pCol->collen = pCol->displaysize * 2;  // minimum  1MEGABYTES
-            // NOTE min and max has odd behaviour !!
-            if (pCol->collen  < 1048576L) {
-               pCol->collen = 1048576L;
-            }
+            // 1 MB - a longer value grows the buffer when it is read (getColData).
+            pCol->collen = 1048576L;
 //            pCol->data = (SQLCHAR *) malloc (pCol->collen);  // 1MEGABYTES
 //            rc = SQLBindCol (pSQL->pstmt->hstmt, i+1, SQL_C_BINARY , pCol->data, pCol->collen, &pCol->outlen);
             break;
@@ -1100,7 +1097,8 @@ PJXSQL jx_sqlOpen(PUCHAR sqlstmt , PJXNODE pSqlParmsP, LONG formatP , LONG start
          case SQL_WVARCHAR:
          case SQL_GRAPHIC:
          case SQL_VARGRAPHIC:
-            pCol->collen = pCol->displaysize * 2;
+            // + the 2 byte length of a varying value and the zero termination
+            pCol->collen = pCol->displaysize * 2 + 4;
   //          pCol->data = (SQLCHAR *) malloc (pCol->collen);
   //          rc = SQLBindCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, pCol->data, pCol->collen, &pCol->outlen);
             break;
@@ -1146,6 +1144,68 @@ PJXSQL jx_sqlOpen(PUCHAR sqlstmt , PJXNODE pSqlParmsP, LONG formatP , LONG start
 
 }
 /* ------------------------------------------------------------- */
+/* The value of a column into *pBuf - grown when the value is     */
+/* longer. SQLGetCol gets the real size of the buffer.            */
+/* A longer value: the first call gives its total length; the     */
+/* second call reads the rest into a buffer of its own and gives  */
+/* the length of that rest - so the part the first call got is    */
+/* total - rest (at most the buffer), whatever the CLI kept for a */
+/* terminator.                                                    */
+/* *pOutLen: the length, or SQL_NULL_DATA (also when the CLI      */
+/* fails). The buffer always has two bytes after the value for a  */
+/* (UNICODE) zero termination.                                    */
+/* ------------------------------------------------------------- */
+static void getColData (SQLHSTMT hstmt, SQLSMALLINT col, SQLSMALLINT type, PUCHAR * pBuf, SQLINTEGER * pOutLen)
+{
+   PUCHAR     buf  = *pBuf;
+   PUCHAR     rest, all;
+   SQLINTEGER size = memSize(buf) - 2;   // keep 2 bytes for the zero termination
+   SQLINTEGER total = 0, restLen = 0, first;
+   SQLRETURN  rc;
+
+   rc = SQLGetCol (hstmt, col, type, buf, size, &total);
+   if (rc == SQL_ERROR || rc == SQL_INVALID_HANDLE) {
+      *pOutLen = SQL_NULL_DATA;
+      return;
+   }
+
+   // NULL, or it fits with room for any terminator the CLI wrote
+   if (total == SQL_NULL_DATA || (total >= 0 && total + 2 <= size)) {
+      *pOutLen = total;
+      return;
+   }
+
+   // Longer than the buffer (or right at its end): read on
+   if (total < 0) total = size;   // SQL_NO_TOTAL: not given for local data - be safe
+   rest = memAlloc (total + 4);
+   rc = SQLGetCol (hstmt, col, type, rest, total + 2, &restLen);
+   if (rc == SQL_NO_DATA_FOUND || rc == SQL_ERROR || rc == SQL_INVALID_HANDLE || restLen <= 0) {
+      // nothing more: the first call had what fits
+      memFree (&rest);
+      *pOutLen = min(total, size);
+      return;
+   }
+   // Seen on 7.3: a cut value's total is one byte more than the value, for CLOB and BLOB;
+   // the rest of a CLOB comes with its terminator, the rest of a BLOB without one
+   first = total - restLen;
+   if (first > size) first = size;
+   if (first < 0) {
+      // not as the CLI documents it - keep what is surely in the buffer
+      memFree (&rest);
+      *pOutLen = size;
+      return;
+   }
+   total = first + restLen;
+   all = memAlloc (total + 4);
+   memcpy (all , buf , first);
+   memcpy (all + first , rest , restLen);
+   if (type != SQL_BLOB && total > 0 && all [total - 1] == '\0') total --; // the CLI's terminator
+   memFree (&rest);
+   memFree (pBuf);
+   *pBuf    = all;
+   *pOutLen = total;
+}
+/* ------------------------------------------------------------- */
 PJXNODE jx_sqlFormatRow  (PJXSQL pSQL)
 {
    int i;
@@ -1188,18 +1248,14 @@ PJXNODE jx_sqlFormatRow  (PJXSQL pSQL)
                if ( 0 == (pCol->collen & 0xF0000000 )) {
                    memset( buf, '\0' , pCol->collen);
                }
-               // Note: SQLCLI only supports LONG_MAX size of data to be transfered
-               // SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , memSize(buf), &buflen);
-               SQLGetCol (pSQL->pstmt->hstmt, i+1, pCol->coltype, buf , LONG_MAX, &buflen);
-               // Note: collen will contain xFFFFFFFF for  type 14 = CLOB
-               memset ( buf + buflen, 0 , 2); // Zero term - also UNICODE
+               // The real buffer size, never LONG_MAX - a longer value grows the buffer
+               getColData (pSQL->pstmt->hstmt, i+1, pCol->coltype, &buf, &buflen);
+               // (the zero termination is set below - not for SQL_NULL_DATA)
 
 
                break;
             default:
-               // Note: SQLCLI only supports LONG_MAX size of data to be transfered
-               // SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , memSize(buf), &buflen);
-               SQLGetCol (pSQL->pstmt->hstmt, i+1, SQL_CHAR, buf , LONG_MAX, &buflen);
+               getColData (pSQL->pstmt->hstmt, i+1, SQL_CHAR, &buf, &buflen);
          }
 
 
