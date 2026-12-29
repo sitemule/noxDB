@@ -2842,11 +2842,14 @@ PUCHAR  jx_GetNodeValuePtr  (PJXNODE pNode , PUCHAR DefaultValue)
 PUCHAR  jx_GetNodeValueStr  (PUCHAR value, PJXNODE pNode , PUCHAR DefaultValue)
 {
    PNPMPARMLISTADDRP pParms = _NPMPARMLISTADDR();
-   if (pNode != NULL) {
-      strcpy( value , pNode->Value);
-   } else {
-      strcpy( value , pParms->OpDescList->NbrOfParms >= 2 ? DefaultValue : "");
+   PUCHAR pValue = pNode ? pNode->Value : NULL;
+
+   // No node, or a node without a value (an empty element, or one that only
+   // holds a comment): the default - strcpy from NULL was MCH3601 (#180)
+   if (pValue == NULL && pParms->OpDescList && pParms->OpDescList->NbrOfParms >= 3) {
+      pValue = DefaultValue;
    }
+   strcpy( value , pValue ? pValue : (PUCHAR) "");
    return value;
 }
 /* -------------------------------------------------------------
